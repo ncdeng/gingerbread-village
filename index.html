@@ -23,6 +23,9 @@
   button.on{background:var(--clay);color:#fff}
   .counter{position:absolute;left:24px;bottom:18px;z-index:2;font:14px system-ui,sans-serif;
     background:rgba(255,250,242,.85);padding:8px 14px;border-radius:999px;border:1px solid #e6d2b8}
+  .caption{position:absolute;right:24px;bottom:18px;z-index:2;pointer-events:none;
+    font:11px/1.4 system-ui,sans-serif;letter-spacing:.02em;color:#7a5a44;
+    background:rgba(255,250,242,.72);padding:5px 11px;border-radius:999px;border:1px solid rgba(230,210,184,.8)}
   .toast{position:absolute;left:50%;top:22%;transform:translate(-50%,-10px);z-index:3;opacity:0;transition:.6s;
     font-size:26px;color:var(--clay-dark);background:rgba(255,250,242,.92);padding:14px 26px;border-radius:16px;
     border:2px dashed var(--gold);pointer-events:none;text-align:center}
@@ -42,6 +45,7 @@
   <button id="resetBtn">↺ 重置</button>
 </div>
 <div class="counter" id="counter">已点亮 0 / 0 扇窗</div>
+<div class="caption">Built with Factory Workstreams (Local)</div>
 <div class="toast" id="toast">🎄 所有窗户都亮了！Merry Guildmas 🎄</div>
 <canvas id="c"></canvas>
 <script>
@@ -61,6 +65,24 @@ const houses = [], trees = [], flakes = [], windows = [];
 
 // deterministic pseudo-random so layout is stable across resizes of same size
 function rng(seed){ let s = seed; return () => (s = (s * 16807) % 2147483647) / 2147483647; }
+
+// Hand-placed landmark houses: one per distinct roof + candy decoration.
+// slot = position within the gaps between procedural houses (0 = first gap, 1 = last gap);
+// edge = anchor to the right margin instead. dy = baseline offset below the ground line.
+const landmarkSpecs = [
+  { slot: 0, w: 100, h: 108, roofH: 84, dy: 40, roof: 'peppermint', deco: 'peppermint',
+    body: ['#cf8b56', '#a8663a'], door: true, chimney: true,
+    wins: [[0.17, 0.48, 0.24, 0.26], [0.59, 0.48, 0.24, 0.26]] },
+  { slot: 0.5, w: 88, h: 116, roofH: 118, dy: 34, roof: 'aframe', deco: 'candycane',
+    body: ['#b4713f', '#8c4f28'], door: true, chimney: false,
+    wins: [[0.20, 0.52, 0.20, 0.24], [0.60, 0.52, 0.20, 0.24]] },
+  { slot: 1, w: 108, h: 96, roofH: 74, dy: 46, roof: 'dome', deco: 'gumdrop',
+    body: ['#e8b7a4', '#cf8f7d'], door: true, chimney: false,
+    wins: [[0.17, 0.44, 0.21, 0.28], [0.62, 0.44, 0.21, 0.28]] },
+  { edge: true, w: 94, h: 116, roofH: 56, dy: 36, roof: 'wafer', deco: 'sprinkle',
+    body: ['#9a6a44', '#6f4527'], door: true, chimney: false,
+    wins: [[0.17, 0.38, 0.22, 0.24], [0.61, 0.38, 0.22, 0.24]] }
+];
 
 function build(){
   houses.length = 0; trees.length = 0; windows.length = 0;
@@ -88,9 +110,48 @@ function build(){
   for (let i = 0; i < n + 2; i++){
     trees.push({x: gap * (i + 0.15) + (r() - .5) * 30, y: ground + 10 + r() * 20, s: 0.6 + r() * 0.6});
   }
+  // landmark houses fill the gaps between procedural houses (nearer row, so still legible at ~900px)
+  const fit = Math.min(1, W / 1120);
+  const gapCount = n - 1; // at least 3
+  const procWindowCount = windows.length;
+  const placed = [];
+  for (const s of landmarkSpecs){
+    const lw = s.w * fit, lh = s.h * fit, roofH = s.roofH * fit;
+    // snap to a real gap centre: houses sit at (i + 0.55)gap, so gaps are at (j + 1.05)gap
+    const gapIndex = s.edge ? 0 : Math.round(s.slot * (gapCount - 1));
+    let cx = s.edge ? W - Math.max(52, 12 + lw / 2) : gap * (1.05 + gapIndex);
+    const y = ground + s.dy * fit - lh;
+    // keep the body clear of procedural windows and earlier landmarks, nudging sideways if needed
+    const clear = lx => {
+      if (lx < 0 || lx + lw > W) return false;
+      const hit = (rx, ry, rw, rh) =>
+        Math.min(lx + lw, rx + rw) - Math.max(lx, rx) > 0 &&
+        Math.min(y + lh, ry + rh) - Math.max(y, ry) > 0;
+      for (let i = 0; i < procWindowCount; i++){
+        const w = windows[i]; if (hit(w.x, w.y, w.w, w.h)) return false;
+      }
+      for (const o of placed) if (hit(o.x, o.y, o.w, o.h)) return false;
+      return true;
+    };
+    for (let d = 1; d <= 24 && !clear(cx - lw / 2); d++){
+      if (clear(cx - lw / 2 - d)) cx -= d;
+      else if (clear(cx - lw / 2 + d)) cx += d;
+    }
+    const x = cx - lw / 2;
+    placed.push({ x, y, w: lw, h: lh });
+    const wins = s.wins.map(([fx, fy, fw, fh]) => ({
+      x: x + fx * lw, y: y + fy * lh, w: fw * lw, h: fh * lh, lit: false, heart: false
+    }));
+    houses.push({ x, y, w: lw, h: lh, roofH, wins, candy: false, chimney: !!s.chimney,
+                  door: s.door !== false, roof: s.roof, deco: s.deco, body: s.body,
+                  depth: 1, landmark: true });
+    for (const wn of wins) windows.push(wn);
+  }
   if (!flakes.length) for (let i = 0; i < 220; i++) flakes.push(newFlake(true));
   updateCounter();
 }
+// stable references for automated verification
+window.__gingerbreadVillage = { houses, windows };
 function newFlake(any){
   return {x: Math.random() * W, y: any ? Math.random() * H : -5,
           r: 1 + Math.random() * 2.6, vy: 0.4 + Math.random() * 1.1, ph: Math.random() * 6.28};
@@ -137,12 +198,50 @@ function house(hs){
   ctx.beginPath(); ctx.ellipse(x + w / 2, y + h + 6, w * 0.6, 8, 0, 0, 6.28); ctx.fill();
   // body
   const bg = ctx.createLinearGradient(x, y, x, y + h);
-  bg.addColorStop(0, '#c4804c'); bg.addColorStop(1, '#9c5c30');
+  const body = hs.body || ['#c4804c', '#9c5c30'];
+  bg.addColorStop(0, body[0]); bg.addColorStop(1, body[1]);
   ctx.fillStyle = bg; ctx.fillRect(x, y, w, h);
   // brick/biscuit lines
   ctx.strokeStyle = 'rgba(90,50,20,.18)'; ctx.lineWidth = 1;
   for (let yy = y + 14; yy < y + h; yy += 16){ ctx.beginPath(); ctx.moveTo(x, yy); ctx.lineTo(x + w, yy); ctx.stroke(); }
-  // roof
+  // roof (procedural houses use the original gable; landmarks pick distinct shapes)
+  const roof = hs.roof || 'gable';
+  if (roof === 'peppermint') roofPeppermint(hs);
+  else if (roof === 'aframe') roofAFrame(hs);
+  else if (roof === 'dome') roofDome(hs);
+  else if (roof === 'wafer') roofWafer(hs);
+  else roofGable(hs);
+  // chimney
+  if (hs.chimney){
+    const cx = x + w * 0.72, cw = w * 0.1;
+    ctx.fillStyle = '#8a4f2a'; ctx.fillRect(cx, y - roofH * 0.75, cw, roofH * 0.5);
+    ctx.fillStyle = '#fffaf2'; ctx.fillRect(cx - 2, y - roofH * 0.78, cw + 4, 6);
+  }
+  // door
+  if (hs.door){
+    const dw = w * 0.18, dh = h * 0.42, dx = x + w / 2 - dw / 2, dy = y + h - dh;
+    ctx.fillStyle = '#6e3c1e';
+    ctx.beginPath(); ctx.moveTo(dx, dy + dh); ctx.lineTo(dx, dy + dw / 2);
+    ctx.arc(dx + dw / 2, dy + dw / 2, dw / 2, Math.PI, 0); ctx.lineTo(dx + dw, dy + dh); ctx.closePath(); ctx.fill();
+    ctx.strokeStyle = '#fffaf2'; ctx.lineWidth = 2; ctx.stroke();
+    ctx.fillStyle = '#f2b64c'; ctx.beginPath(); ctx.arc(dx + dw * 0.78, dy + dh * 0.55, 2.5, 0, 6.28); ctx.fill();
+  }
+  // windows
+  for (const wn of hs.wins) drawWindow(wn);
+  // candy decorations
+  if (hs.deco) decorate(hs);
+  else if (hs.candy){
+    const cols = ['#d64545', '#3f9b5a', '#f2b64c', '#fffaf2'];
+    for (let i = 0; i < 5; i++){
+      ctx.fillStyle = cols[i % cols.length];
+      ctx.beginPath(); ctx.arc(x + w * (0.1 + i * 0.2), y + h - 8, 3.5, 0, 6.28); ctx.fill();
+    }
+  }
+}
+
+// ---------- roof styles ----------
+function roofGable(hs){
+  const {x, y, w, roofH} = hs;
   ctx.fillStyle = '#8a4f2a';
   ctx.beginPath(); ctx.moveTo(x - w * 0.1, y); ctx.lineTo(x + w / 2, y - roofH); ctx.lineTo(x + w * 1.1, y); ctx.closePath(); ctx.fill();
   // snow on roof
@@ -161,29 +260,190 @@ function house(hs){
   for (let i = 0; i <= 10; i++){ const t = i / 10; const px = x - w * 0.1 + t * w * 1.2;
     const py = y + (i % 2 ? 9 : 2); i ? ctx.lineTo(px, py) : ctx.moveTo(px, py); }
   ctx.stroke();
-  // chimney
-  if (hs.chimney){
-    const cx = x + w * 0.72, cw = w * 0.1;
-    ctx.fillStyle = '#8a4f2a'; ctx.fillRect(cx, y - roofH * 0.75, cw, roofH * 0.5);
-    ctx.fillStyle = '#fffaf2'; ctx.fillRect(cx - 2, y - roofH * 0.78, cw + 4, 6);
+}
+
+// 1) peppermint-stripe gable: tall triangle with red/white candy stripes
+function roofPeppermint(hs){
+  const {x, y, w, roofH} = hs;
+  const x1 = x - w * 0.14, x2 = x + w * 1.14, peakX = x + w / 2, peakY = y - roofH;
+  ctx.save();
+  ctx.beginPath(); ctx.moveTo(x1, y); ctx.lineTo(peakX, peakY); ctx.lineTo(x2, y); ctx.closePath();
+  ctx.fillStyle = '#fff6ea'; ctx.fill();
+  ctx.clip();
+  ctx.strokeStyle = '#d64545'; ctx.lineWidth = 9;
+  for (let i = -roofH * 1.2; i < w * 1.6; i += 20){
+    ctx.beginPath(); ctx.moveTo(x1 + i, y + 8); ctx.lineTo(x1 + i + roofH, peakY - 8); ctx.stroke();
   }
-  // door
-  if (hs.door){
-    const dw = w * 0.18, dh = h * 0.42, dx = x + w / 2 - dw / 2, dy = y + h - dh;
-    ctx.fillStyle = '#6e3c1e';
-    ctx.beginPath(); ctx.moveTo(dx, dy + dh); ctx.lineTo(dx, dy + dw / 2);
-    ctx.arc(dx + dw / 2, dy + dw / 2, dw / 2, Math.PI, 0); ctx.lineTo(dx + dw, dy + dh); ctx.closePath(); ctx.fill();
-    ctx.strokeStyle = '#fffaf2'; ctx.lineWidth = 2; ctx.stroke();
-    ctx.fillStyle = '#f2b64c'; ctx.beginPath(); ctx.arc(dx + dw * 0.78, dy + dh * 0.55, 2.5, 0, 6.28); ctx.fill();
+  ctx.restore();
+  // thick snowy ridge
+  ctx.strokeStyle = '#fffaf2'; ctx.lineWidth = 8; ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+  ctx.beginPath(); ctx.moveTo(x1, y - 2); ctx.lineTo(peakX, peakY + 3); ctx.lineTo(x2, y - 2); ctx.stroke();
+  // scalloped icing at the eaves
+  ctx.fillStyle = '#fffaf2';
+  for (let i = 0; i < 6; i++){
+    const px = x1 + (i + 0.5) * (x2 - x1) / 6;
+    ctx.beginPath(); ctx.arc(px, y + 1, (x2 - x1) / 12 * 0.7, 0, Math.PI); ctx.fill();
   }
-  // windows
-  for (const wn of hs.wins) drawWindow(wn);
-  // candy dots on walls
-  if (hs.candy){
-    const cols = ['#d64545', '#3f9b5a', '#f2b64c', '#fffaf2'];
+}
+
+// 2) candy-cane A-frame: steep cream gable with diagonal red stripes
+function roofAFrame(hs){
+  const {x, y, w, h, roofH} = hs;
+  const x1 = x - w * 0.3, x2 = x + w * 1.3, baseY = y + h * 0.04, peakX = x + w / 2, peakY = y - roofH;
+  ctx.save();
+  ctx.beginPath(); ctx.moveTo(x1, baseY); ctx.lineTo(peakX, peakY); ctx.lineTo(x2, baseY); ctx.closePath();
+  ctx.fillStyle = '#fff7ee'; ctx.fill();
+  ctx.clip();
+  ctx.strokeStyle = '#d64545'; ctx.lineWidth = 10;
+  for (let i = -roofH * 1.5; i < w * 1.8; i += 22){
+    ctx.beginPath(); ctx.moveTo(x1 + i, baseY + 10); ctx.lineTo(x1 + i + roofH * 1.2, peakY - 10); ctx.stroke();
+  }
+  ctx.restore();
+  // snowy fascia along both slopes
+  ctx.strokeStyle = '#fffaf2'; ctx.lineWidth = 7; ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+  ctx.beginPath(); ctx.moveTo(x1, baseY); ctx.lineTo(peakX, peakY); ctx.lineTo(x2, baseY); ctx.stroke();
+  // little snow caps running down the slopes
+  ctx.strokeStyle = 'rgba(255,250,242,.9)'; ctx.lineWidth = 3;
+  for (const t of [0.22, 0.42, 0.62]){
+    const lx = x1 + (peakX - x1) * t, ly = baseY + (peakY - baseY) * t;
+    const rx = x2 + (peakX - x2) * t, ry = baseY + (peakY - baseY) * t;
+    ctx.beginPath(); ctx.moveTo(lx, ly + 7); ctx.quadraticCurveTo(lx + 6, ly + 1, lx + 14, ly + 5); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(rx, ry + 7); ctx.quadraticCurveTo(rx - 6, ry + 1, rx - 14, ry + 5); ctx.stroke();
+  }
+}
+
+// 3) scalloped icing + gumdrop dome
+function roofDome(hs){
+  const {x, y, w, roofH} = hs;
+  const cx = x + w / 2, rx = w * 0.64, ry = roofH;
+  const g = ctx.createLinearGradient(0, y - ry, 0, y);
+  g.addColorStop(0, '#fff8f3'); g.addColorStop(1, '#f0c9b9');
+  ctx.fillStyle = g;
+  ctx.beginPath(); ctx.moveTo(cx - rx, y);
+  ctx.bezierCurveTo(cx - rx, y - ry * 1.5, cx + rx, y - ry * 1.5, cx + rx, y);
+  ctx.closePath(); ctx.fill();
+  // scalloped icing fringe
+  const n = 7, seg = 2 * rx / n;
+  for (let i = 0; i < n; i++){
+    const px = cx - rx + (i + 0.5) * seg;
+    ctx.fillStyle = i % 2 ? '#fffaf2' : '#fbe9df';
+    ctx.beginPath(); ctx.arc(px, y, seg * 0.66, 0, Math.PI); ctx.fill();
+  }
+  // icing drips from the crown
+  ctx.strokeStyle = '#fffaf2'; ctx.lineWidth = 4; ctx.lineCap = 'round';
+  for (let i = 0; i < 5; i++){
+    const t = (i + 0.5) / 5, a = Math.PI * (0.25 + t * 0.5);
+    const px = cx + Math.cos(a) * rx * 0.72, py = y - Math.sin(a) * ry * 0.82;
+    ctx.beginPath(); ctx.moveTo(px, py); ctx.lineTo(px, py + 7 + (i % 3) * 3); ctx.stroke();
+  }
+  // gumball finial
+  ctx.fillStyle = '#e88ab0'; ctx.beginPath(); ctx.arc(cx, y - ry * 1.06, 6, 0, 6.28); ctx.fill();
+  ctx.fillStyle = 'rgba(255,255,255,.8)'; ctx.beginPath(); ctx.arc(cx - 2, y - ry * 1.06 - 2, 1.8, 0, 6.28); ctx.fill();
+}
+
+// 4) chocolate wafer slab roof with sprinkles
+function roofWafer(hs){
+  const {x, y, w, roofH} = hs;
+  const x1 = x - w * 0.18, x2 = x + w * 1.18, rh = Math.max(18, roofH * 0.62), top = y - rh;
+  ctx.fillStyle = '#5f3319'; ctx.fillRect(x1, top, x2 - x1, rh);
+  ctx.fillStyle = '#8a4f2a'; ctx.fillRect(x1 + 3, top + 4, x2 - x1 - 6, rh * 0.5);
+  ctx.strokeStyle = '#f3e3cc'; ctx.lineWidth = 2.5;
+  for (const yy of [top + rh * 0.34, top + rh * 0.74]){
+    ctx.beginPath(); ctx.moveTo(x1 + 2, yy); ctx.lineTo(x2 - 2, yy); ctx.stroke();
+  }
+  // snow blanket on top
+  ctx.fillStyle = '#fffaf2';
+  ctx.beginPath(); ctx.moveTo(x1 - 3, top + 1);
+  ctx.quadraticCurveTo(x1 + (x2 - x1) * 0.25, top - 9, x1 + (x2 - x1) * 0.5, top - 2);
+  ctx.quadraticCurveTo(x1 + (x2 - x1) * 0.75, top - 9, x2 + 3, top + 1);
+  ctx.lineTo(x2 + 3, top + 7); ctx.lineTo(x1 - 3, top + 7); ctx.closePath(); ctx.fill();
+  // sprinkles, deterministic so the frame is stable
+  const cols = ['#e2554b', '#f2b64c', '#5aa469', '#f08a5d', '#fff1c9'];
+  for (let i = 0; i < 16; i++){
+    const px = x1 + 6 + ((i * 37) % 100) / 100 * (x2 - x1 - 12);
+    const py = top + 6 + ((i * 53) % 100) / 100 * (rh - 12);
+    ctx.save(); ctx.translate(px, py); ctx.rotate((i % 6) * 0.55);
+    ctx.fillStyle = cols[i % cols.length]; ctx.fillRect(-3, -1, 6, 2); ctx.restore();
+  }
+}
+
+// ---------- candy decoration helpers ----------
+function swirl(cx, cy, r){
+  ctx.fillStyle = '#fffaf2'; ctx.beginPath(); ctx.arc(cx, cy, r, 0, 6.28); ctx.fill();
+  ctx.strokeStyle = '#d64545'; ctx.lineWidth = Math.max(1.4, r * 0.22); ctx.lineCap = 'round';
+  ctx.beginPath();
+  const turns = 6.28 * 2.4;
+  for (let a = 0; a < turns; a += 0.16){
+    const rr = r * (a / turns) * 0.86;
+    const px = cx + Math.cos(a) * rr, py = cy + Math.sin(a) * rr;
+    a ? ctx.lineTo(px, py) : ctx.moveTo(px, py);
+  }
+  ctx.stroke();
+}
+function lollipop(cx, baseY, r){
+  ctx.strokeStyle = '#fffaf2'; ctx.lineWidth = Math.max(2, r * 0.22); ctx.lineCap = 'round';
+  ctx.beginPath(); ctx.moveTo(cx, baseY); ctx.lineTo(cx, baseY - r * 1.6); ctx.stroke();
+  swirl(cx, baseY - r * 2.05, r);
+}
+function candyCane(x1, y1, x2, y2, width){
+  ctx.lineCap = 'round';
+  ctx.strokeStyle = '#fffaf2'; ctx.lineWidth = width;
+  ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke();
+  const len = Math.hypot(x2 - x1, y2 - y1), nx = (x2 - x1) / len, ny = (y2 - y1) / len;
+  ctx.strokeStyle = '#d64545'; ctx.lineWidth = width * 0.42;
+  for (let d = width * 0.6; d < len - width * 0.4; d += width * 1.35){
+    const px = x1 + nx * d, py = y1 + ny * d;
+    ctx.beginPath();
+    ctx.moveTo(px - ny * width * 0.42 - nx * width * 0.22, py + nx * width * 0.42 - ny * width * 0.22);
+    ctx.lineTo(px + ny * width * 0.42 + nx * width * 0.22, py - nx * width * 0.42 + ny * width * 0.22);
+    ctx.stroke();
+  }
+}
+function gumdrop(cx, baseY, s, col){
+  ctx.fillStyle = col;
+  ctx.beginPath(); ctx.moveTo(cx - s, baseY);
+  ctx.quadraticCurveTo(cx - s, baseY - s * 1.5, cx, baseY - s * 1.5);
+  ctx.quadraticCurveTo(cx + s, baseY - s * 1.5, cx + s, baseY);
+  ctx.closePath(); ctx.fill();
+  ctx.fillStyle = 'rgba(255,255,255,.75)';
+  ctx.beginPath(); ctx.arc(cx - s * 0.32, baseY - s * 0.8, s * 0.2, 0, 6.28); ctx.fill();
+}
+function decorate(hs){
+  const {x, y, w, h, roofH} = hs;
+  if (hs.deco === 'peppermint'){
+    swirl(x + w * 0.30, y - roofH * 0.42, Math.max(5, w * 0.07));
+    swirl(x + w * 0.72, y - roofH * 0.52, Math.max(4, w * 0.055));
+    lollipop(x + w * 0.15, y + h * 0.78, Math.max(5, w * 0.07));
+    lollipop(x + w * 0.85, y + h * 0.78, Math.max(5, w * 0.07));
+  } else if (hs.deco === 'candycane'){
+    candyCane(x + w * 0.14, y + h * 0.99, x + w * 0.14, y + h * 0.34, Math.max(5, w * 0.06));
+    candyCane(x + w * 0.86, y + h * 0.99, x + w * 0.86, y + h * 0.34, Math.max(5, w * 0.06));
+    swirl(x + w * 0.5, y - roofH * 0.99, Math.max(6, w * 0.09));
+    // candy-cane lintel over the door
+    candyCane(x + w * 0.36, y + h * 0.30, x + w * 0.64, y + h * 0.30, Math.max(4, w * 0.045));
+  } else if (hs.deco === 'gumdrop'){
+    const cols = ['#d64545', '#3f9b5a', '#f2b64c', '#8e5ab5', '#e88ab0'];
+    const cx = x + w / 2, rx = w * 0.64, ry = roofH;
     for (let i = 0; i < 5; i++){
-      ctx.fillStyle = cols[i % cols.length];
-      ctx.beginPath(); ctx.arc(x + w * (0.1 + i * 0.2), y + h - 8, 3.5, 0, 6.28); ctx.fill();
+      const a = Math.PI * (0.22 + i * 0.14);
+      gumdrop(cx + Math.cos(a) * rx * 0.9, y - Math.sin(a) * ry * 0.92, Math.max(3.5, w * 0.032), cols[i % cols.length]);
+    }
+    for (let i = 0; i < 7; i++){
+      gumdrop(x + w * (0.08 + i * 0.14), y + h - 1, Math.max(4, w * 0.036), cols[i % cols.length]);
+    }
+  } else if (hs.deco === 'sprinkle'){
+    // chocolate buttons along the base
+    for (let i = 0; i < 5; i++){
+      const px = x + w * (0.12 + i * 0.19), py = y + h - 9;
+      ctx.fillStyle = '#4d2a14'; ctx.beginPath(); ctx.arc(px, py, Math.max(3, w * 0.04), 0, 6.28); ctx.fill();
+      ctx.fillStyle = 'rgba(255,250,242,.55)'; ctx.beginPath(); ctx.arc(px - 1, py - 1, Math.max(1, w * 0.013), 0, 6.28); ctx.fill();
+    }
+    // wafer-stick fence flanking the door
+    for (const side of [0.30, 0.70]){
+      ctx.fillStyle = '#c98d55';
+      ctx.fillRect(x + w * side - 2, y + h - 30, 4, 28);
+      ctx.fillStyle = '#f3e3cc';
+      ctx.fillRect(x + w * side - 2, y + h - 22, 4, 2);
     }
   }
 }
@@ -259,12 +519,14 @@ function updateCounter(){
 
 cv.addEventListener('click', e => {
   const rect = cv.getBoundingClientRect(), mx = e.clientX - rect.left, my = e.clientY - rect.top;
-  // window hit (with small padding)
-  for (const w of windows){
-    if (mx >= w.x - 4 && mx <= w.x + w.w + 4 && my >= w.y - 4 && my <= w.y + w.h + 4){ w.lit = !w.lit; updateCounter(); return; }
-  }
-  // house hit toggles all its windows
-  for (const h of houses){
+  // hit-test front-to-back (higher baseline = nearer the viewer)
+  const frontToBack = [...houses].sort((a, b) => (b.y + b.h) - (a.y + a.h));
+  for (const h of frontToBack){
+    // window hit (with small padding)
+    for (const w of h.wins){
+      if (mx >= w.x - 4 && mx <= w.x + w.w + 4 && my >= w.y - 4 && my <= w.y + w.h + 4){ w.lit = !w.lit; updateCounter(); return; }
+    }
+    // house hit toggles all its windows
     if (mx >= h.x - h.w * 0.1 && mx <= h.x + h.w * 1.1 && my >= h.y - h.roofH && my <= h.y + h.h){
       const all = h.wins.every(w => w.lit); h.wins.forEach(w => w.lit = !all); updateCounter(); return;
     }

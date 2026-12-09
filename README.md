@@ -12,9 +12,12 @@ Guildmas（factory.com/guildmas）O 站「Gingerbread Village」的作品仓库�
 - 点窗户可以开关灯，点房子可以切换这栋楼的所有窗户；
 - 右上角有 “下雪开关 / 切换夜晚 / 重置”，左下角显示已点亮的窗户数；全部点亮时弹出 “Merry Guildmas 🎄”。
 
-## 起点说明
+## How it was built
 
-`index.html` 目前是**准备阶段的草稿，不是用 Factory Workstreams 做的**。按 O 站规则 “Build a gingerbread village with Workstreams”，后面会在 Factory 桌面 App 里开一个 **Local Workstream**，以这份草稿为起点，让多个 agent 并行加工（例如糖果装饰、烟囱烟、更多互动），再提交。
+- 起点是一份准备阶段的草稿 `index.html`（canvas 姜饼村）。
+- 这一版是在 **Factory 桌面 App** 里用 **Workstreams** 生成的：运行位置是 **Local（box-desktop）**，模型是免费的 BYOK 模型 **WorkBuddy DeepSeek V4.1 Flash**（经本机 magpie 网关）。
+- orchestrator 拆出 **TASK-1 “Upgrade gingerbread village scene”**，交给实现 agent 加工：新增 4 栋手工放置、屋顶样式各不相同的姜饼屋，保留下雪和昼夜切换，并加上右下角署名 “Built with Factory Workstreams (Local)”。
+- orchestrator 随后自己用 **Playwright**（headless Chromium）做了验证：检查房子和窗户数量、署名文字、点击窗户/房子、全部点亮提示、重置、下雪开关和昼夜切换，以及控制台报错；还发现并修掉了一个宽屏（≥1330px）下新房子遮挡窗户的布局问题。
 
 ## 本地预览
 
@@ -33,9 +36,9 @@ python3 -m http.server 8765
 
 ## 截图
 
-- `screenshots/screenshot_day.png`：白天
-- `screenshots/screenshot_lit.png`：点亮部分窗户
-- `screenshots/screenshot_night.png`：夜晚
+![白天](screenshots/village-day.jpg)
+
+![夜晚](screenshots/village-night.jpg)
 
 ## O 站提交
 
