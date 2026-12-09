@@ -1,0 +1,283 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<link rel="icon" href="data:,"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Gingerbread Village · Guildmas</title>
+<style>
+  :root{
+    --cream:#fbf3e6; --cream2:#f3e3cc; --clay:#c8643c; --clay-dark:#9a4a2a;
+    --ginger:#b5713f; --ginger-dark:#7d4a26; --icing:#fffaf2; --ink:#3b2a20; --gold:#f2b64c;
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;height:100%;background:var(--cream);color:var(--ink);
+    font-family:Georgia,"Songti SC","Noto Serif SC",serif;}
+  header{position:absolute;top:18px;left:24px;z-index:2;width:380px;background:rgba(251,243,230,.82);padding:10px 16px 12px;border-radius:14px;backdrop-filter:blur(2px)}
+  header .kicker{font:600 12px/1 system-ui,sans-serif;letter-spacing:.18em;color:var(--clay);text-transform:uppercase}
+  h1{margin:6px 0 6px;font-size:30px;font-weight:500}
+  header p{margin:0;font:14px/1.5 system-ui,sans-serif;color:#6b5142}
+  .panel{position:absolute;top:18px;right:24px;z-index:2;display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end}
+  button{font:600 13px system-ui,sans-serif;border:1px solid var(--clay);background:var(--icing);color:var(--clay-dark);
+    padding:8px 14px;border-radius:999px;cursor:pointer;box-shadow:0 2px 0 rgba(154,74,42,.25)}
+  button:hover{background:#fff}
+  button.on{background:var(--clay);color:#fff}
+  .counter{position:absolute;left:24px;bottom:18px;z-index:2;font:14px system-ui,sans-serif;
+    background:rgba(255,250,242,.85);padding:8px 14px;border-radius:999px;border:1px solid #e6d2b8}
+  .toast{position:absolute;left:50%;top:22%;transform:translate(-50%,-10px);z-index:3;opacity:0;transition:.6s;
+    font-size:26px;color:var(--clay-dark);background:rgba(255,250,242,.92);padding:14px 26px;border-radius:16px;
+    border:2px dashed var(--gold);pointer-events:none;text-align:center}
+  .toast.show{opacity:1;transform:translate(-50%,0)}
+  canvas{display:block;width:100vw;height:100vh;cursor:pointer}
+</style>
+</head>
+<body>
+<header>
+  <div class="kicker">Guildmas · Stop O</div>
+  <h1>Gingerbread Village</h1>
+  <p>点击房子点亮窗户；把所有窗户点亮会有圣诞惊喜。暖色、下雪、可切换昼夜。</p>
+</header>
+<div class="panel">
+  <button id="snowBtn" class="on">❄ 下雪：开</button>
+  <button id="nightBtn">🌙 切换夜晚</button>
+  <button id="resetBtn">↺ 重置</button>
+</div>
+<div class="counter" id="counter">已点亮 0 / 0 扇窗</div>
+<div class="toast" id="toast">🎄 所有窗户都亮了！Merry Guildmas 🎄</div>
+<canvas id="c"></canvas>
+<script>
+(() => {
+const cv = document.getElementById('c'), ctx = cv.getContext('2d');
+let W, H, DPR;
+function resize(){
+  DPR = Math.min(window.devicePixelRatio || 1, 2);
+  W = innerWidth; H = innerHeight;
+  cv.width = W * DPR; cv.height = H * DPR;
+  ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+  build();
+}
+
+let night = false, snowing = true;
+const houses = [], trees = [], flakes = [], windows = [];
+
+// deterministic pseudo-random so layout is stable across resizes of same size
+function rng(seed){ let s = seed; return () => (s = (s * 16807) % 2147483647) / 2147483647; }
+
+function build(){
+  houses.length = 0; trees.length = 0; windows.length = 0;
+  const r = rng(42);
+  const ground = H * 0.72;
+  const n = Math.max(4, Math.min(7, Math.floor(W / 190)));
+  const gap = W / (n + 0.6);
+  for (let i = 0; i < n; i++){
+    const w = gap * (0.55 + r() * 0.18);
+    const h = H * (0.16 + r() * 0.12);
+    const x = gap * (i + 0.55) - w / 2 + (r() - 0.5) * 20;
+    const y = ground - h + (i % 2) * 14;
+    const cols = w > 150 ? 3 : 2, rows = h > 150 ? 2 : 1;
+    const wins = [];
+    for (let rr = 0; rr < rows; rr++) for (let cc = 0; cc < cols; cc++){
+      const ww = w * 0.16, wh = h * 0.26;
+      const wx = x + w * (cc + 1) / (cols + 1) - ww / 2;
+      const wy = y + h * (rr + 1) / (rows + 1.25) - wh / 2 + (rows === 1 ? h * 0.05 : 0);
+      const win = {x: wx, y: wy, w: ww, h: wh, lit: false, heart: r() > 0.6};
+      wins.push(win); windows.push(win);
+    }
+    houses.push({x, y, w, h, wins, candy: r() > 0.5, chimney: r() > 0.4, door: r() > 0.35,
+                 roofH: h * (0.45 + r() * 0.2), depth: i % 2});
+  }
+  for (let i = 0; i < n + 2; i++){
+    trees.push({x: gap * (i + 0.15) + (r() - .5) * 30, y: ground + 10 + r() * 20, s: 0.6 + r() * 0.6});
+  }
+  if (!flakes.length) for (let i = 0; i < 220; i++) flakes.push(newFlake(true));
+  updateCounter();
+}
+function newFlake(any){
+  return {x: Math.random() * W, y: any ? Math.random() * H : -5,
+          r: 1 + Math.random() * 2.6, vy: 0.4 + Math.random() * 1.1, ph: Math.random() * 6.28};
+}
+
+// ---------- drawing helpers ----------
+function sky(){
+  const g = ctx.createLinearGradient(0, 0, 0, H);
+  if (night){ g.addColorStop(0, '#2a2238'); g.addColorStop(0.6, '#4a3450'); g.addColorStop(1, '#6b4a4a'); }
+  else { g.addColorStop(0, '#fdf6ea'); g.addColorStop(0.6, '#f8e6cf'); g.addColorStop(1, '#f1d3b0'); }
+  ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+  if (night){
+    ctx.fillStyle = '#fff6df';
+    const r = rng(7);
+    for (let i = 0; i < 90; i++){ const x = r() * W, y = r() * H * 0.6, s = r() * 1.6 + .3;
+      ctx.globalAlpha = .4 + r() * .6; ctx.beginPath(); ctx.arc(x, y, s, 0, 6.28); ctx.fill(); }
+    ctx.globalAlpha = 1;
+    // moon
+    ctx.fillStyle = '#fbe7b8'; ctx.beginPath(); ctx.arc(W * 0.82, H * 0.16, 34, 0, 6.28); ctx.fill();
+    ctx.fillStyle = '#4a3450'; ctx.beginPath(); ctx.arc(W * 0.82 + 12, H * 0.16 - 6, 30, 0, 6.28); ctx.fill();
+  } else {
+    ctx.fillStyle = '#f6c98a'; ctx.beginPath(); ctx.arc(W * 0.82, H * 0.16, 38, 0, 6.28); ctx.fill();
+  }
+}
+function hills(){
+  const ground = H * 0.72;
+  ctx.fillStyle = night ? '#d9cfc8' : '#fffaf3';
+  ctx.beginPath(); ctx.moveTo(0, ground + 30);
+  for (let x = 0; x <= W; x += 20) ctx.lineTo(x, ground + 10 + Math.sin(x / 140) * 18 + Math.sin(x / 53) * 6);
+  ctx.lineTo(W, H); ctx.lineTo(0, H); ctx.closePath(); ctx.fill();
+  ctx.fillStyle = night ? '#efe6de' : '#ffffff';
+  ctx.beginPath(); ctx.moveTo(0, ground + 70);
+  for (let x = 0; x <= W; x += 20) ctx.lineTo(x, ground + 55 + Math.cos(x / 190) * 14);
+  ctx.lineTo(W, H); ctx.lineTo(0, H); ctx.closePath(); ctx.fill();
+}
+function icing(x1, y1, x2, y2, width){
+  ctx.strokeStyle = '#fffaf2'; ctx.lineWidth = width; ctx.lineCap = 'round';
+  ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke();
+}
+function house(hs){
+  const {x, y, w, h, roofH} = hs;
+  // shadow
+  ctx.fillStyle = 'rgba(90,50,30,.12)';
+  ctx.beginPath(); ctx.ellipse(x + w / 2, y + h + 6, w * 0.6, 8, 0, 0, 6.28); ctx.fill();
+  // body
+  const bg = ctx.createLinearGradient(x, y, x, y + h);
+  bg.addColorStop(0, '#c4804c'); bg.addColorStop(1, '#9c5c30');
+  ctx.fillStyle = bg; ctx.fillRect(x, y, w, h);
+  // brick/biscuit lines
+  ctx.strokeStyle = 'rgba(90,50,20,.18)'; ctx.lineWidth = 1;
+  for (let yy = y + 14; yy < y + h; yy += 16){ ctx.beginPath(); ctx.moveTo(x, yy); ctx.lineTo(x + w, yy); ctx.stroke(); }
+  // roof
+  ctx.fillStyle = '#8a4f2a';
+  ctx.beginPath(); ctx.moveTo(x - w * 0.1, y); ctx.lineTo(x + w / 2, y - roofH); ctx.lineTo(x + w * 1.1, y); ctx.closePath(); ctx.fill();
+  // snow on roof
+  ctx.fillStyle = '#fffaf2';
+  ctx.beginPath(); ctx.moveTo(x - w * 0.1, y);
+  ctx.quadraticCurveTo(x + w * 0.2, y - roofH * 0.55, x + w / 2, y - roofH - 4);
+  ctx.quadraticCurveTo(x + w * 0.8, y - roofH * 0.55, x + w * 1.1, y);
+  ctx.quadraticCurveTo(x + w * 0.9, y + 8, x + w * 0.75, y);
+  ctx.quadraticCurveTo(x + w * 0.6, y + 10, x + w * 0.5, y);
+  ctx.quadraticCurveTo(x + w * 0.35, y + 10, x + w * 0.22, y);
+  ctx.quadraticCurveTo(x + w * 0.1, y + 8, x - w * 0.1, y);
+  ctx.closePath(); ctx.fill();
+  // icing along roof edge zig-zag
+  ctx.strokeStyle = '#fffaf2'; ctx.lineWidth = 3;
+  ctx.beginPath();
+  for (let i = 0; i <= 10; i++){ const t = i / 10; const px = x - w * 0.1 + t * w * 1.2;
+    const py = y + (i % 2 ? 9 : 2); i ? ctx.lineTo(px, py) : ctx.moveTo(px, py); }
+  ctx.stroke();
+  // chimney
+  if (hs.chimney){
+    const cx = x + w * 0.72, cw = w * 0.1;
+    ctx.fillStyle = '#8a4f2a'; ctx.fillRect(cx, y - roofH * 0.75, cw, roofH * 0.5);
+    ctx.fillStyle = '#fffaf2'; ctx.fillRect(cx - 2, y - roofH * 0.78, cw + 4, 6);
+  }
+  // door
+  if (hs.door){
+    const dw = w * 0.18, dh = h * 0.42, dx = x + w / 2 - dw / 2, dy = y + h - dh;
+    ctx.fillStyle = '#6e3c1e';
+    ctx.beginPath(); ctx.moveTo(dx, dy + dh); ctx.lineTo(dx, dy + dw / 2);
+    ctx.arc(dx + dw / 2, dy + dw / 2, dw / 2, Math.PI, 0); ctx.lineTo(dx + dw, dy + dh); ctx.closePath(); ctx.fill();
+    ctx.strokeStyle = '#fffaf2'; ctx.lineWidth = 2; ctx.stroke();
+    ctx.fillStyle = '#f2b64c'; ctx.beginPath(); ctx.arc(dx + dw * 0.78, dy + dh * 0.55, 2.5, 0, 6.28); ctx.fill();
+  }
+  // windows
+  for (const wn of hs.wins) drawWindow(wn);
+  // candy dots on walls
+  if (hs.candy){
+    const cols = ['#d64545', '#3f9b5a', '#f2b64c', '#fffaf2'];
+    for (let i = 0; i < 5; i++){
+      ctx.fillStyle = cols[i % cols.length];
+      ctx.beginPath(); ctx.arc(x + w * (0.1 + i * 0.2), y + h - 8, 3.5, 0, 6.28); ctx.fill();
+    }
+  }
+}
+function drawWindow(wn){
+  if (wn.lit){
+    const g = ctx.createRadialGradient(wn.x + wn.w/2, wn.y + wn.h/2, 2, wn.x + wn.w/2, wn.y + wn.h/2, wn.w * 1.6);
+    g.addColorStop(0, 'rgba(255,214,120,.95)'); g.addColorStop(1, 'rgba(255,190,80,0)');
+    ctx.fillStyle = g; ctx.fillRect(wn.x - wn.w, wn.y - wn.h, wn.w * 3, wn.h * 3);
+  }
+  ctx.fillStyle = wn.lit ? '#ffd978' : (night ? '#5b4636' : '#7a5234');
+  roundRect(wn.x, wn.y, wn.w, wn.h, 3); ctx.fill();
+  ctx.strokeStyle = '#fffaf2'; ctx.lineWidth = 3; roundRect(wn.x, wn.y, wn.w, wn.h, 3); ctx.stroke();
+  icing(wn.x + wn.w / 2, wn.y, wn.x + wn.w / 2, wn.y + wn.h, 2);
+  icing(wn.x, wn.y + wn.h / 2, wn.x + wn.w, wn.y + wn.h / 2, 2);
+}
+function roundRect(x, y, w, h, r){
+  ctx.beginPath(); ctx.moveTo(x + r, y); ctx.arcTo(x + w, y, x + w, y + h, r); ctx.arcTo(x + w, y + h, x, y + h, r);
+  ctx.arcTo(x, y + h, x, y, r); ctx.arcTo(x, y, x + w, y, r); ctx.closePath();
+}
+function tree(t){
+  const s = t.s, x = t.x, y = t.y;
+  ctx.fillStyle = '#6e3c1e'; ctx.fillRect(x - 4 * s, y - 14 * s, 8 * s, 16 * s);
+  const cols = night ? ['#2f4a38', '#36563f', '#3d6247'] : ['#3f6b49', '#4a7c55', '#568c61'];
+  for (let i = 0; i < 3; i++){
+    const ty = y - 10 * s - i * 22 * s, tw = (46 - i * 10) * s;
+    ctx.fillStyle = cols[i];
+    ctx.beginPath(); ctx.moveTo(x - tw / 2, ty); ctx.lineTo(x, ty - 34 * s); ctx.lineTo(x + tw / 2, ty); ctx.closePath(); ctx.fill();
+    ctx.fillStyle = 'rgba(255,250,242,.85)';
+    ctx.beginPath(); ctx.moveTo(x - tw * .22, ty - 18 * s); ctx.lineTo(x, ty - 34 * s); ctx.lineTo(x + tw * .22, ty - 18 * s);
+    ctx.quadraticCurveTo(x, ty - 24 * s, x - tw * .22, ty - 18 * s); ctx.fill();
+  }
+  ctx.fillStyle = '#f2b64c'; ctx.beginPath(); ctx.arc(x, y - 10 * s - 2 * 22 * s - 36 * s, 4 * s, 0, 6.28); ctx.fill();
+}
+function lights(){
+  // string of fairy lights across the top
+  ctx.strokeStyle = night ? 'rgba(255,240,210,.35)' : 'rgba(120,80,50,.35)'; ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  for (let x = 0; x <= W; x += 8){ const y = 110 + Math.sin(x / 90) * 14 + (x / W) * 10; x ? ctx.lineTo(x, y) : ctx.moveTo(x, y); }
+  ctx.stroke();
+  const cols = ['#e2554b', '#f2b64c', '#5aa469', '#f08a5d', '#fff1c9'];
+  for (let x = 20, i = 0; x < W; x += 38, i++){
+    const y = 110 + Math.sin(x / 90) * 14 + (x / W) * 10 + 6;
+    ctx.fillStyle = cols[i % cols.length];
+    if (night){ ctx.shadowColor = cols[i % cols.length]; ctx.shadowBlur = 12; }
+    ctx.beginPath(); ctx.ellipse(x, y, 4, 6, 0, 0, 6.28); ctx.fill();
+    ctx.shadowBlur = 0;
+  }
+}
+
+let t0 = performance.now();
+function frame(now){
+  sky(); hills();
+  lights();
+  const sorted = [...trees.map(t => ({k: t.y - 5, f: () => tree(t)})), ...houses.map(h => ({k: h.y + h.h, f: () => house(h)}))]
+    .sort((a, b) => a.k - b.k);
+  for (const o of sorted) o.f();
+  if (snowing){
+    ctx.fillStyle = night ? 'rgba(255,255,255,.9)' : 'rgba(214,186,150,.95)';
+    for (const f of flakes){
+      f.y += f.vy; f.ph += 0.02; f.x += Math.sin(f.ph) * 0.4;
+      if (f.y > H + 5) Object.assign(f, newFlake(false));
+      ctx.beginPath(); ctx.arc(f.x, f.y, f.r, 0, 6.28); ctx.fill();
+    }
+  }
+  requestAnimationFrame(frame);
+}
+
+function updateCounter(){
+  const lit = windows.filter(w => w.lit).length;
+  document.getElementById('counter').textContent = `已点亮 ${lit} / ${windows.length} 扇窗`;
+  document.getElementById('toast').classList.toggle('show', windows.length > 0 && lit === windows.length);
+}
+
+cv.addEventListener('click', e => {
+  const rect = cv.getBoundingClientRect(), mx = e.clientX - rect.left, my = e.clientY - rect.top;
+  // window hit (with small padding)
+  for (const w of windows){
+    if (mx >= w.x - 4 && mx <= w.x + w.w + 4 && my >= w.y - 4 && my <= w.y + w.h + 4){ w.lit = !w.lit; updateCounter(); return; }
+  }
+  // house hit toggles all its windows
+  for (const h of houses){
+    if (mx >= h.x - h.w * 0.1 && mx <= h.x + h.w * 1.1 && my >= h.y - h.roofH && my <= h.y + h.h){
+      const all = h.wins.every(w => w.lit); h.wins.forEach(w => w.lit = !all); updateCounter(); return;
+    }
+  }
+});
+document.getElementById('snowBtn').onclick = e => { snowing = !snowing; e.target.classList.toggle('on', snowing); e.target.textContent = snowing ? '❄ 下雪：开' : '❄ 下雪：关'; };
+document.getElementById('nightBtn').onclick = e => { night = !night; e.target.textContent = night ? '☀ 切换白天' : '🌙 切换夜晚'; };
+document.getElementById('resetBtn').onclick = () => { windows.forEach(w => w.lit = false); updateCounter(); };
+
+addEventListener('resize', resize);
+resize();
+requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>
